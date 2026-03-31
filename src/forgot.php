@@ -5,10 +5,8 @@ session_start();
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
 
-// Point these to the PHPMailer folder you downloaded
-require 'PHPMailer/Exception.php';
-require 'PHPMailer/PHPMailer.php';
-require 'PHPMailer/SMTP.php';
+// Load Composer's autoloader for PHPMailer
+require __DIR__ . '/../vendor/autoload.php';
 
 // Database connection
 $conn = new mysqli("localhost", "root", "", "black_paprika");

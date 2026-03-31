@@ -1,3 +1,90 @@
+<?php
+session_start();
+include 'db_connect.php';
+
+if (!isset($_SESSION['user_email'])) {
+    header("Location: login.php");
+    exit();
+}
+
+// Handle Add Product (Inventory)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_product'])) {
+    $name = $_POST['name'];
+    $category = $_POST['category'];
+    $price = $_POST['unit_price'];
+    $notes = $_POST['notes'];
+
+    $stmt = $conn->prepare("INSERT INTO inventory (name, category, unit_price, notes) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE category=?, unit_price=?, notes=?");
+    $stmt->bind_param("ssdssds", $name, $category, $price, $notes, $category, $price, $notes);
+    $stmt->execute();
+    $stmt->close();
+
+    header("Location: inventory.php");
+    exit();
+}
+
+// Handle Delete Product/Material
+if (isset($_GET['delete_product'])) {
+    $id = $_GET['delete_product'];
+    $stmt = $conn->prepare("DELETE FROM inventory WHERE id = ?");
+    $stmt->bind_param("i", $id);
+    $stmt->execute();
+    header("Location: inventory.php");
+}
+if (isset($_GET['delete_material'])) {
+    $id = $_GET['delete_material'];
+    $sub = isset($_GET['sub']) ? $_GET['sub'] : 'cookable';
+    $stmt = $conn->prepare("DELETE FROM materials WHERE id = ?");
+    $stmt->bind_param("s", $id);
+    $stmt->execute();
+    header("Location: inventory.php?tab=materials&sub=" . $sub);
+}
+
+// Handle Add Material
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_material'])) {
+    $material_id = $_POST['material_id'];
+    $name = $_POST['material_name'];
+    $category = $_POST['category'];
+    $stock = $_POST['stock'];
+    $expiration = $_POST['expiration'];
+
+    // Prepare and bind
+    $stmt = $conn->prepare("INSERT INTO materials (id, name, category, stock, expiration) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name=?, category=?, stock=?, expiration=?");
+    $stmt->bind_param("sssisssis", $material_id, $name, $category, $stock, $expiration, $name, $category, $stock, $expiration);
+    $stmt->execute();
+    $stmt->close();
+
+    $cookable_categories = ['VEGETABLES', 'MEAT', 'DRY FOODS', 'DAIRY', 'SPICES'];
+    $sub = in_array($category, $cookable_categories) ? 'cookable' : 'non-cookable';
+    header("Location: inventory.php?tab=materials&sub=" . $sub);
+    exit();
+}
+
+// Handle Update Material
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_material'])) {
+    $old_id = $_POST['old_material_id'];
+    $new_id = $_POST['material_id'];
+    $name = $_POST['material_name'];
+    $category = $_POST['category'];
+    $stock = $_POST['stock'];
+    $expiration = $_POST['expiration'];
+
+    $stmt = $conn->prepare("UPDATE materials SET id=?, name=?, category=?, stock=?, expiration=? WHERE id=?");
+    $stmt->bind_param("sssiss", $new_id, $name, $category, $stock, $expiration, $old_id);
+    $stmt->execute();
+    $stmt->close();
+
+    $cookable_categories = ['VEGETABLES', 'MEAT', 'DRY FOODS', 'DAIRY', 'SPICES'];
+    $sub = in_array($category, $cookable_categories) ? 'cookable' : 'non-cookable';
+    header("Location: inventory.php?tab=materials&sub=" . $sub);
+    exit();
+}
+
+// Fetch Materials
+$inventory_items = $conn->query("SELECT * FROM inventory ORDER BY name ASC");
+$cookable_materials = $conn->query("SELECT * FROM materials WHERE category IN ('VEGETABLES', 'MEAT', 'DRY FOODS', 'DAIRY', 'SPICES') ORDER BY name ASC");
+$non_cookable_materials = $conn->query("SELECT * FROM materials WHERE category NOT IN ('VEGETABLES', 'MEAT', 'DRY FOODS', 'DAIRY', 'SPICES') ORDER BY name ASC");
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -5,15 +92,7 @@
 <title>Inventory Dashboard</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
-</head>
-<body class="bg-gray-100 overflow-hidden">
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Inventory Dashboard</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 <body class="bg-gray-100 overflow-hidden">
 
@@ -109,7 +188,7 @@
 <div id="inventorySection">
   <div class="flex justify-between items-center mb-5">
     <div class="flex gap-8 text-sm text-gray-600">
-      <div>Total Inventory: <span class="font-medium text-gray-800">5</span></div>
+      <div>Total Inventory: <span class="font-medium text-gray-800"><?= $inventory_items ? $inventory_items->num_rows : 0 ?></span></div>
     </div>
     <div class="flex items-center space-x-4">
       <input type="text" id="inventorySearch" placeholder="Search products..." class="border border-gray-300 rounded px-3 py-2 w-64 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
@@ -123,12 +202,12 @@
   </div>
 
   <!-- Add Inventory Form -->
-  <form class="mb-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+  <form method="POST" class="mb-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
     <input type="text" name="name" placeholder="Item Name" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
     <input type="text" name="category" placeholder="Category" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
     <input type="number" step="0.01" name="unit_price" placeholder="Unit Price" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
     <input type="text" name="notes" placeholder="Notes" class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-    <button type="submit" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 transition">Add</button>
+    <button type="submit" name="add_product" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 transition">Add</button>
   </form>
 
   <!-- Inventory Table -->
@@ -147,19 +226,24 @@
       </thead>
 
       <tbody class="divide-y divide-gray-100">
-        <tr class="hover:bg-gray-50">
-          <td class="p-3 border-b text-center"><input type="checkbox" class="productCheckbox"></td>
-          <td class="p-3 border-b text-center">1</td>
-          <td class="p-3 border-b"><input type="text" name="name" value="Sample Item 1" class="border border-gray-300 rounded px-2 py-1 w-full" required></td>
-          <td class="p-3 border-b"><input type="text" name="category" value="Category A" class="border border-gray-300 rounded px-2 py-1 w-full" required></td>
-          <td class="p-3 border-b text-right"><input type="number" step="0.01" name="unit_price" value="15.50" class="border border-gray-300 rounded px-2 py-1 w-24 text-right" required></td>
-          <td class="p-3 border-b"><input type="text" name="notes" value="Sample notes" class="border border-gray-300 rounded px-2 py-1 w-full"></td>
-          <td class="p-3 border-b flex justify-center gap-2">
-            <button class="bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700 transition">Update</button>
-            <button class="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 transition">Delete</button>
-          </td>
-        </tr>
-        <!-- Add more sample rows as needed -->
+        <?php if($inventory_items && $inventory_items->num_rows > 0): ?>
+          <?php while($row = $inventory_items->fetch_assoc()): ?>
+            <tr class="hover:bg-gray-50">
+              <td class="p-3 border-b text-center"><input type="checkbox" class="productCheckbox"></td>
+              <td class="p-3 border-b text-center"><?= $row['id'] ?></td>
+              <td class="p-3 border-b"><input type="text" value="<?= htmlspecialchars($row['name']) ?>" class="border border-gray-300 rounded px-2 py-1 w-full" required></td>
+              <td class="p-3 border-b"><input type="text" value="<?= htmlspecialchars($row['category']) ?>" class="border border-gray-300 rounded px-2 py-1 w-full" required></td>
+              <td class="p-3 border-b text-right"><input type="number" step="0.01" value="<?= $row['unit_price'] ?>" class="border border-gray-300 rounded px-2 py-1 w-24 text-right" required></td>
+              <td class="p-3 border-b"><input type="text" value="<?= htmlspecialchars($row['notes']) ?>" class="border border-gray-300 rounded px-2 py-1 w-full"></td>
+              <td class="p-3 border-b flex justify-center gap-2">
+                <button class="bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700 transition">Edit</button>
+                <a href="?delete_product=<?= $row['id'] ?>" onclick="return confirm('Delete this product?')" class="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 transition">Delete</a>
+              </td>
+            </tr>
+          <?php endwhile; ?>
+        <?php else: ?>
+          <tr><td colspan="7" class="p-3 text-center text-gray-500">No products found in inventory.</td></tr>
+        <?php endif; ?>
       </tbody>
     </table>
   </div>
@@ -189,7 +273,17 @@
   <form method="POST" class="mb-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
     <input type="text" name="material_id" placeholder="Material ID" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
     <input type="text" name="material_name" placeholder="Material Name" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-    <input type="text" name="category" placeholder="Category" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+    <select name="category" id="addMaterialCategory" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+        <option value="" disabled selected>Category</option>
+        <option value="VEGETABLES" data-group="cookable">VEGETABLES</option>
+        <option value="MEAT" data-group="cookable">MEAT</option>
+        <option value="DRY FOODS" data-group="cookable">DRY FOODS</option>
+        <option value="DAIRY" data-group="cookable">DAIRY</option>
+        <option value="SPICES" data-group="cookable">SPICES</option>
+        <option value="PACKAGING" data-group="non-cookable">PACKAGING</option>
+        <option value="CLEANING" data-group="non-cookable">CLEANING</option>
+        <option value="OTHERS" data-group="non-cookable">OTHERS</option>
+    </select>
     <input type="number" name="stock" placeholder="Stock" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
     <input type="date" name="expiration" required class="border border-gray-300 rounded px-3 py-2 w-full focus:ring-2 focus:ring-indigo-500 focus:outline-none">
     <button type="submit" name="add_material" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 transition">Add</button>
@@ -198,7 +292,7 @@
   <!-- Cookable Materials Section -->
   <div id="cookableSection">
     <div class="flex justify-between items-center mb-5">
-      <div class="text-sm text-gray-600">Total Cookable Materials: <span class="font-medium text-gray-800">3</span></div>
+      <div class="text-sm text-gray-600">Total Cookable Materials: <span class="font-medium text-gray-800"><?= $cookable_materials ? $cookable_materials->num_rows : 0 ?></span></div>
       <div class="flex items-center space-x-4">
         <div class="flex items-center">
           <label for="cookableBatchId" class="text-sm text-gray-600 mr-2">Batch ID:</label>
@@ -207,9 +301,11 @@
         <input type="text" id="cookableSearch" placeholder="Search cookable materials..." class="border border-gray-300 rounded px-3 py-2 w-64 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
         <select id="cookableCategory" class="border border-gray-300 rounded px-3 py-2 w-32 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
           <option value="">All Categories</option>
-          <option value="Meat">Meat</option>
-          <option value="Vegetables">Vegetables</option>
-          <option value="Dairy">Dairy</option>
+          <option value="VEGETABLES">VEGETABLES</option>
+          <option value="MEAT">MEAT</option>
+          <option value="DRY FOODS">DRY FOODS</option>
+          <option value="DAIRY">DAIRY</option>
+          <option value="SPICES">SPICES</option>
           <!-- Add more category options as needed -->
         </select>
       </div>
@@ -233,30 +329,40 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100">
-          <tr class="hover:bg-gray-50">
-            <td class="p-3 border-b text-center"><input type="checkbox" class="cookableCheckbox"></td>
-            <td class="p-3 border-b">
-              <input type="text" name="material_id" value="MAT-001" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b">
-              <input type="text" name="material_name" value="Chicken Breast" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b">
-              <input type="text" name="category" value="Meat" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b text-right">
-              <input type="number" name="stock" value="50" class="border border-gray-300 rounded px-2 py-1 w-20 text-right" required>
-            </td>
-            <td class="p-3 border-b">
-              <input type="date" name="expiration" value="2025-01-15" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b text-center"><span class="text-green-600 font-bold">Good</span></td>
-            <td class="p-3 border-b flex justify-center gap-2">
-              <button class="bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700 transition">Update</button>
-              <button class="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 transition">Delete</button>
-            </td>
-          </tr>
-          <!-- Add more sample rows as needed -->
+          <?php if($cookable_materials && $cookable_materials->num_rows > 0): ?>
+            <?php while($row = $cookable_materials->fetch_assoc()): ?>
+              <tr class="hover:bg-gray-50">
+                <td class="p-3 border-b text-center"><input type="checkbox" class="cookableCheckbox"></td>
+                <td class="p-3 border-b">
+                <?= htmlspecialchars($row['id']) ?>
+                </td>
+                <td class="p-3 border-b">
+                <?= htmlspecialchars($row['name']) ?>
+                </td>
+                <td class="p-3 border-b">
+                <?= htmlspecialchars($row['category']) ?>
+                </td>
+                <td class="p-3 border-b text-right">
+                <?= $row['stock'] ?>
+                </td>
+                <td class="p-3 border-b">
+                <?= $row['expiration'] ?>
+                </td>
+                <td class="p-3 border-b text-center">
+                    <?php $is_expired = strtotime($row['expiration']) < time(); ?>
+                    <span class="<?= $is_expired ? 'text-red-600' : 'text-green-600' ?> font-bold">
+                        <?= $is_expired ? 'Expired' : 'Good' ?>
+                    </span>
+                </td>
+                <td class="p-3 border-b flex justify-center gap-2">
+                <button onclick="openEditMaterialModal('<?= $row['id'] ?>', '<?= htmlspecialchars(addslashes($row['name'])) ?>', '<?= htmlspecialchars(addslashes($row['category'])) ?>', <?= $row['stock'] ?>, '<?= $row['expiration'] ?>')" class="bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700 transition">Edit</button>
+                <a href="?delete_material=<?= $row['id'] ?>&sub=cookable" onclick="return confirm('Delete this material?')" class="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 transition">Delete</a>
+                </td>
+              </tr>
+            <?php endwhile; ?>
+          <?php else: ?>
+            <tr><td colspan="8" class="p-3 text-center text-gray-500">No cookable materials found.</td></tr>
+          <?php endif; ?>
         </tbody>
       </table>
     </div>
@@ -265,7 +371,7 @@
   <!-- Non-Cookable Materials Section -->
   <div id="nonCookableSection" class="hidden">
     <div class="flex justify-between items-center mb-5">
-      <div class="text-sm text-gray-600">Total Non-Cookable Materials: <span class="font-medium text-gray-800">2</span></div>
+      <div class="text-sm text-gray-600">Total Non-Cookable Materials: <span class="font-medium text-gray-800"><?= $non_cookable_materials ? $non_cookable_materials->num_rows : 0 ?></span></div>
       <div class="flex items-center space-x-4">
         <div class="flex items-center">
           <label for="nonCookableBatchId" class="text-sm text-gray-600 mr-2">Batch ID:</label>
@@ -274,8 +380,9 @@
         <input type="text" id="nonCookableSearch" placeholder="Search non-cookable materials..." class="border border-gray-300 rounded px-3 py-2 w-64 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
         <select id="nonCookableCategory" class="border border-gray-300 rounded px-3 py-2 w-32 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
           <option value="">All Categories</option>
-          <option value="Packaging">Packaging</option>
-          <option value="Cleaning">Cleaning</option>
+          <option value="PACKAGING">PACKAGING</option>
+          <option value="CLEANING">CLEANING</option>
+          <option value="OTHERS">OTHERS</option>
           <!-- Add more category options as needed -->
         </select>
       </div>
@@ -299,30 +406,40 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100">
-          <tr class="hover:bg-gray-50">
-            <td class="p-3 border-b text-center"><input type="checkbox" class="nonCookableCheckbox"></td>
-            <td class="p-3 border-b">
-              <input type="text" name="material_id" value="MAT-002" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b">
-              <input type="text" name="material_name" value="Plastic Wrap" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b">
-              <input type="text" name="category" value="Packaging" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b text-right">
-              <input type="number" name="stock" value="100" class="border border-gray-300 rounded px-2 py-1 w-20 text-right" required>
-            </td>
-            <td class="p-3 border-b">
-              <input type="date" name="expiration" value="2026-12-31" class="border border-gray-300 rounded px-2 py-1 w-full" required>
-            </td>
-            <td class="p-3 border-b text-center"><span class="text-green-600 font-bold">Good</span></td>
-            <td class="p-3 border-b flex justify-center gap-2">
-              <button class="bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700 transition">Update</button>
-              <button class="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 transition">Delete</button>
-            </td>
-          </tr>
-          <!-- Add more sample rows as needed -->
+          <?php if($non_cookable_materials && $non_cookable_materials->num_rows > 0): ?>
+            <?php while($row = $non_cookable_materials->fetch_assoc()): ?>
+              <tr class="hover:bg-gray-50">
+                <td class="p-3 border-b text-center"><input type="checkbox" class="nonCookableCheckbox"></td>
+                <td class="p-3 border-b">
+                <?= htmlspecialchars($row['id']) ?>
+                </td>
+                <td class="p-3 border-b">
+                <?= htmlspecialchars($row['name']) ?>
+                </td>
+                <td class="p-3 border-b">
+                <?= htmlspecialchars($row['category']) ?>
+                </td>
+                <td class="p-3 border-b text-right">
+                <?= $row['stock'] ?>
+                </td>
+                <td class="p-3 border-b">
+                <?= $row['expiration'] ?>
+                </td>
+                <td class="p-3 border-b text-center">
+                    <?php $is_expired = strtotime($row['expiration']) < time(); ?>
+                    <span class="<?= $is_expired ? 'text-red-600' : 'text-green-600' ?> font-bold">
+                        <?= $is_expired ? 'Expired' : 'Good' ?>
+                    </span>
+                </td>
+                <td class="p-3 border-b flex justify-center gap-2">
+                <button onclick="openEditMaterialModal('<?= $row['id'] ?>', '<?= htmlspecialchars(addslashes($row['name'])) ?>', '<?= htmlspecialchars(addslashes($row['category'])) ?>', <?= $row['stock'] ?>, '<?= $row['expiration'] ?>')" class="bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700 transition">Edit</button>
+                <a href="?delete_material=<?= $row['id'] ?>&sub=non-cookable" onclick="return confirm('Delete this material?')" class="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 transition">Delete</a>
+                </td>
+              </tr>
+            <?php endwhile; ?>
+          <?php else: ?>
+            <tr><td colspan="8" class="p-3 text-center text-gray-500">No non-cookable materials found.</td></tr>
+          <?php endif; ?>
         </tbody>
       </table>
     </div>
@@ -330,6 +447,20 @@
 </div>
 
 <script>
+// Function to filter "Add Material" categories based on active sub-tab
+function updateAddCategoryOptions(sub) {
+    $('#addMaterialCategory option').each(function() {
+        const group = $(this).data('group');
+        if (!group) return; // Skip placeholder
+        if (group === sub) {
+            $(this).show().prop('disabled', false);
+        } else {
+            $(this).hide().prop('disabled', true);
+        }
+    });
+    $('#addMaterialCategory').val('');
+}
+
 // Tabs logic
 $('#tabInventory').click(function(){
     $('#inventorySection').removeClass('hidden');
@@ -344,6 +475,7 @@ $('#tabMaterial').click(function(){
     $('#tabInventory').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
     // Show cookable section by default
     $('#cookableSection').removeClass('hidden');
+    updateAddCategoryOptions('cookable');
     $('#nonCookableSection').addClass('hidden');
     $('#tabCookable').addClass('border-indigo-600 font-semibold text-indigo-700').removeClass('text-gray-500');
     $('#tabNonCookable').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
@@ -351,12 +483,14 @@ $('#tabMaterial').click(function(){
 $('#tabCookable').click(function(){
     $('#cookableSection').removeClass('hidden');
     $('#nonCookableSection').addClass('hidden');
+    updateAddCategoryOptions('cookable');
     $(this).addClass('border-indigo-600 font-semibold text-indigo-700').removeClass('text-gray-500');
     $('#tabNonCookable').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
 });
 $('#tabNonCookable').click(function(){
     $('#nonCookableSection').removeClass('hidden');
     $('#cookableSection').addClass('hidden');
+    updateAddCategoryOptions('non-cookable');
     $(this).addClass('border-indigo-600 font-semibold text-indigo-700').removeClass('text-gray-500');
     $('#tabCookable').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
 });
@@ -367,11 +501,21 @@ $(document).ready(function(){
         $('#inventorySection').addClass('hidden');
         $('#tabMaterial').addClass('border-indigo-600 font-semibold text-indigo-700').removeClass('text-gray-500');
         $('#tabInventory').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
-        // Show cookable section by default
-        $('#cookableSection').removeClass('hidden');
-        $('#nonCookableSection').addClass('hidden');
-        $('#tabCookable').addClass('border-indigo-600 font-semibold text-indigo-700').removeClass('text-gray-500');
-        $('#tabNonCookable').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
+        
+        const sub = urlParams.get('sub');
+        if(sub === 'non-cookable') {
+            $('#nonCookableSection').removeClass('hidden');
+            $('#cookableSection').addClass('hidden');
+            updateAddCategoryOptions('non-cookable');
+            $('#tabNonCookable').addClass('border-indigo-600 font-semibold text-indigo-700').removeClass('text-gray-500');
+            $('#tabCookable').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
+        } else {
+            $('#cookableSection').removeClass('hidden');
+            $('#nonCookableSection').addClass('hidden');
+            updateAddCategoryOptions('cookable');
+            $('#tabCookable').addClass('border-indigo-600 font-semibold text-indigo-700').removeClass('text-gray-500');
+            $('#tabNonCookable').removeClass('border-indigo-600 font-semibold text-indigo-700').addClass('border-transparent text-gray-500');
+        }
     }
 
     // Search functionality
@@ -406,26 +550,89 @@ $(document).ready(function(){
     });
 });
 
+let html5QrCode;
+
 function openScanModal() {
     document.getElementById('scanModal').classList.remove('hidden');
     document.getElementById('scanModal').classList.add('flex');
+    document.getElementById('scanChoices').classList.remove('hidden');
+    document.getElementById('cameraScanner').classList.add('hidden');
 }
 
 function closeScanModal() {
-    document.getElementById('scanModal').classList.add('hidden');
-    document.getElementById('scanModal').classList.remove('flex');
+    if (html5QrCode && html5QrCode.isScanning) {
+        html5QrCode.stop().then(() => {
+            document.getElementById('scanModal').classList.add('hidden');
+            document.getElementById('scanModal').classList.remove('flex');
+        });
+    } else {
+        document.getElementById('scanModal').classList.add('hidden');
+        document.getElementById('scanModal').classList.remove('flex');
+    }
 }
 
 function scanWithCamera() {
-    alert('Camera scanning selected. Feature not implemented yet.');
-    closeScanModal();
+    document.getElementById('scanChoices').classList.add('hidden');
+    document.getElementById('cameraScanner').classList.remove('hidden');
+    
+    html5QrCode = new Html5Qrcode("reader");
+    const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+
+    html5QrCode.start({ facingMode: "environment" }, config, (decodedText) => {
+        document.querySelector('input[name="material_id"]').value = decodedText;
+        closeScanModal();
+        document.querySelector('input[name="material_name"]').focus();
+    }).catch(err => {
+        console.error(err);
+        alert("Could not access camera. Please check permissions.");
+        stopCamera();
+    });
 }
 
 function scanWithBarcode() {
     alert('Barcode scanning selected. Feature not implemented yet.');
     closeScanModal();
 }
-</script>
+
+function stopCamera() {
+    if (html5QrCode && html5QrCode.isScanning) {
+        html5QrCode.stop().then(() => {
+            document.getElementById('cameraScanner').classList.add('hidden');
+            document.getElementById('scanChoices').classList.remove('hidden');
+        });
+    } else {
+        document.getElementById('cameraScanner').classList.add('hidden');
+        document.getElementById('scanChoices').classList.remove('hidden');
+    }
+}
+
+function openEditMaterialModal(id, name, category, stock, expiration) {
+    document.getElementById('edit_old_material_id').value = id;
+    document.getElementById('edit_material_id').value = id;
+    document.getElementById('edit_material_name').value = name;
+    document.getElementById('edit_material_category').value = category.toUpperCase();
+    document.getElementById('edit_material_stock').value = stock;
+    document.getElementById('edit_material_expiration').value = expiration;
+    
+    const modal = document.getElementById('editMaterialModal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+function closeEditMaterialModal() {
+    const modal = document.getElementById('editMaterialModal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+}
+
+function openLogoutModal() {
+    document.getElementById('logoutModal').classList.remove('hidden');
+    document.getElementById('logoutModal').classList.add('flex');
+}
+function closeLogoutModal() {
+    document.getElementById('logoutModal').classList.add('hidden');
+    document.getElementById('logoutModal').classList.remove('flex');
+}
 </script>
 <!-- Logout Modal -->
 <div id="logoutModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
@@ -443,16 +650,70 @@ function scanWithBarcode() {
 
 <!-- Scan Modal -->
 <div id="scanModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
-    <div class="bg-white p-6 rounded-xl w-96 text-center shadow-lg">
+    <div class="bg-white p-6 rounded-xl w-full max-w-md text-center shadow-lg">
         <h2 class="text-2xl font-bold mb-4 text-gray-800">Scan Material</h2>
-        <p class="mb-6 text-gray-600">Choose a scanning method:</p>
-        <div class="flex justify-center space-x-4">
-            <button onclick="scanWithCamera()" class="px-4 py-2 rounded bg-blue-500 hover:bg-blue-600 text-white">Camera</button>
-            <button onclick="scanWithBarcode()" class="px-4 py-2 rounded bg-green-500 hover:bg-green-600 text-white">Barcode</button>
+        
+        <div id="scanChoices">
+            <p class="mb-6 text-gray-600">Choose a scanning method:</p>
+            <div class="flex justify-center space-x-4">
+                <button onclick="scanWithCamera()" class="px-4 py-2 rounded bg-blue-500 hover:bg-blue-600 text-white">Camera</button>
+                <button onclick="scanWithBarcode()" class="px-4 py-2 rounded bg-green-500 hover:bg-green-600 text-white">Barcode</button>
+            </div>
         </div>
+
+        <div id="cameraScanner" class="hidden">
+            <div id="reader" class="w-full"></div>
+            <button onclick="stopCamera()" class="mt-4 px-4 py-2 rounded bg-red-500 hover:bg-red-600 text-white">Back</button>
+        </div>
+
         <div class="mt-4">
             <button onclick="closeScanModal()" class="px-4 py-2 rounded bg-gray-300 hover:bg-gray-400">Cancel</button>
         </div>
+    </div>
+</div>
+
+<!-- Edit Material Modal -->
+<div id="editMaterialModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
+    <div class="bg-white p-6 rounded-xl w-full max-w-md shadow-lg">
+        <h2 class="text-2xl font-bold mb-4 text-gray-800">Edit Material</h2>
+        <form method="POST">
+            <input type="hidden" name="old_material_id" id="edit_old_material_id">
+            <div class="space-y-4 text-left">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Material ID</label>
+                    <input type="text" name="material_id" id="edit_material_id" required class="w-full border border-gray-300 rounded px-3 py-2">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Name</label>
+                    <input type="text" name="material_name" id="edit_material_name" required class="w-full border border-gray-300 rounded px-3 py-2">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Category</label>
+                    <select name="category" id="edit_material_category" required class="w-full border border-gray-300 rounded px-3 py-2">
+                        <option value="VEGETABLES">VEGETABLES</option>
+                        <option value="MEAT">MEAT</option>
+                        <option value="DRY FOODS">DRY FOODS</option>
+                        <option value="DAIRY">DAIRY</option>
+                        <option value="SPICES">SPICES</option>
+                        <option value="PACKAGING">PACKAGING</option>
+                        <option value="CLEANING">CLEANING</option>
+                        <option value="OTHERS">OTHERS</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Stock</label>
+                    <input type="number" name="stock" id="edit_material_stock" required class="w-full border border-gray-300 rounded px-3 py-2">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Expiration</label>
+                    <input type="date" name="expiration" id="edit_material_expiration" required class="w-full border border-gray-300 rounded px-3 py-2">
+                </div>
+            </div>
+            <div class="mt-6 flex justify-end space-x-3">
+                <button type="button" onclick="closeEditMaterialModal()" class="px-4 py-2 rounded bg-gray-300 hover:bg-gray-400">Close</button>
+                <button type="submit" name="update_material" class="px-4 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white">Update</button>
+            </div>
+        </form>
     </div>
 </div>
 
