@@ -12,42 +12,83 @@ $conn = new mysqli("localhost", "root", "", "black_paprika");
 if ($conn->connect_error) die("Connection failed: " . $conn->connect_error);
 
 $error_message = '';
+$reset_message = '';
+$reset_message_type = '';
 
-// Handle Login Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $email = trim($_POST['username']);
-    $password = $_POST['password'];
+    if (isset($_POST['action']) && $_POST['action'] === 'reset_password') {
+        // Handle Password Reset
+        $reset_email = trim($_POST['reset_email']);
+        $new_password = $_POST['new_password'];
+        $confirm_password = $_POST['confirm_password'];
 
-    $stmt = $conn->prepare(
-        "SELECT id, email, password, full_name, user_type
-         FROM users WHERE email=?"
-    );
-    $stmt->bind_param("s", $email);
-    $stmt->execute();
-    $result = $stmt->get_result();
-
-    if ($result->num_rows === 1) {
-        $user = $result->fetch_assoc();
-
-        if (password_verify($password, $user['password'])) {
-
-            // ✅ ALLOW LOGIN DIRECTLY
-            $_SESSION['user_id'] = $user['id'];
-            $_SESSION['user_email'] = $user['email'];
-            $_SESSION['full_name'] = $user['full_name'];
-            $_SESSION['user_type'] = $user['user_type'];
-
-            header("Location: index.php");
-            exit();
-
+        if ($new_password !== $confirm_password) {
+            $reset_message = 'Passwords do not match.';
+            $reset_message_type = 'error';
+        } elseif (strlen($new_password) < 6) {
+            $reset_message = 'Password must be at least 6 characters.';
+            $reset_message_type = 'error';
         } else {
-            $error_message = "Invalid email or password.";
+            $stmt = $conn->prepare("SELECT id FROM users WHERE email = ?");
+            $stmt->bind_param("s", $reset_email);
+            $stmt->execute();
+            $result = $stmt->get_result();
+
+            if ($result->num_rows === 1) {
+                $hashed_password = password_hash($new_password, PASSWORD_DEFAULT);
+                $update_stmt = $conn->prepare("UPDATE users SET password = ? WHERE email = ?");
+                $update_stmt->bind_param("ss", $hashed_password, $reset_email);
+                
+    if ($update_stmt->execute()) {
+                    $reset_message = 'Password updated successfully! You can now log in with new password.';
+                    $reset_message_type = 'success';
+                } else {
+                    $reset_message = 'Failed to update password. Try again.';
+                    $reset_message_type = 'error';
+                }
+                $update_stmt->close();
+            } else {
+                $reset_message = 'Email not found.';
+                $reset_message_type = 'error';
+            }
+            $stmt->close();
         }
     } else {
-        $error_message = "User not found. Please create an account.";
-    }
+        // Handle Login Submission
+        $email = trim($_POST['username']);
+        $password = $_POST['password'];
 
-    $stmt->close();
+        $stmt = $conn->prepare(
+            "SELECT id, email, password, full_name, user_type
+             FROM users WHERE email=?"
+        );
+        $stmt->bind_param("s", $email);
+        $stmt->execute();
+        $result = $stmt->get_result();
+
+        if ($result->num_rows === 1) {
+            $user = $result->fetch_assoc();
+
+            if (password_verify($password, $user['password'])) {
+
+                // ✅ ALLOW LOGIN DIRECTLY
+                $_SESSION['user_id'] = $user['id'];
+                $_SESSION['user_email'] = $user['email'];
+                $_SESSION['full_name'] = $user['full_name'];
+                $_SESSION['user_type'] = $user['user_type'];
+
+                header("Location: index.php");
+                exit();
+
+            } else {
+                $error_message = "Invalid email or password.";
+            }
+        } else {
+            $error_message = "User not found. Please create an account.";
+        }
+
+        $stmt->close();
+    }
 }
 $conn->close();
 ?>
@@ -67,11 +108,11 @@ $conn->close();
 
     <div class="relative z-10 w-full max-w-md mx-auto bg-white/95 backdrop-blur-md shadow-2xl rounded-2xl p-8 sm:p-10">
         
-        <header class="flex flex-col items-center mb-8 text-center">
+        <header id="loginHeader" class="flex flex-col items-center mb-8 text-center">
             <img class="w-24 h-24 rounded-full shadow-md border-4 border-white mb-4 object-cover" 
-                 src="https://scontent.fceb6-1.fna.fbcdn.net/v/t39.30808-6/536171721_2086561188498628_7779693121717112883_n.jpg?_nc_cat=105&ccb=1-7&_nc_sid=1d70fc&_nc_eui2=AeEFrWFZtRC7n1zaQMVH6zX1dN62u08xIzh03ra7TzEjOGFxMRwvolw1sEVtZkWNsT2deM1kQClfpIqa1dFpb9fO&_nc_ohc=cXvZ6JAY12MQ7kNvwGVZ5OR&_nc_oc=AdpSRsSKC0GHOD27dqZK57oP1VIZVkMqd7RCTKo4AEtXOnmUrptTRGdfLxPzPJB_z8Y&_nc_zt=23&_nc_ht=scontent.fceb6-1.fna&_nc_gid=L80OmqHxif3WTOVkmjS4ow&_nc_ss=7a3a8&oh=00_AfwQtwhF-DFZ4ejtAh0rwJRdKZoeYd-tfzSvM8nd681FHw&oe=69CB9933" 
+                 src="uploads/logo.jpg" 
                  alt="Brand Logo" />
-            <h1 class="text-3xl font-extrabold text-gray-800">Welcome Back</h1>
+            <h1 class="text-2xl font-extrabold text-gray-600">Welcome Back</h1>
             <p class="text-gray-500 mt-2 text-sm">Please enter your details to sign in.</p>
         </header>
 
@@ -84,7 +125,20 @@ $conn->close();
             </div>
         <?php endif; ?>
 
-        <form action="login.php" method="POST" class="space-y-5">
+        <?php if($reset_message): ?>
+            <div class="border-l-4 <?php echo $reset_message_type === 'success' ? 'border-green-500 bg-green-50 text-green-700' : 'border-red-500 bg-red-50 text-red-700'; ?> p-4 rounded-r-md mb-6 shadow-sm flex items-center">
+                <svg class="w-5 h-5 mr-3 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                    <?php if($reset_message_type === 'success'): ?>
+                    <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path>
+                    <?php else: ?>
+                    <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"></path>
+                    <?php endif; ?>
+                </svg>
+                <span class="text-sm font-medium"><?php echo $reset_message; ?></span>
+            </div>
+        <?php endif; ?>
+
+        <form id="loginForm" action="login.php" method="POST" class="space-y-5">
             <div>
                 <label class="block text-sm font-semibold text-gray-700 mb-1" for="username">Email Address</label>
                 <input type="email" id="username" name="username" placeholder="name@example.com" required 
@@ -100,9 +154,9 @@ $conn->close();
                 <div class="relative">
                     <input type="password" id="password" name="password" placeholder="••••••••" required 
                            class="w-full px-4 py-3 pr-12 rounded-lg border border-gray-300 bg-gray-50 text-gray-900 focus:bg-white focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none transition-all duration-200 shadow-sm">
-                    <a href="forgot.php" class="text-sm text-red-600 font-medium hover:text-red-800 hover:underline transition-colors duration-200">
-                        Forgot password?
-                    </a>
+                    <button type="button" id="toggleReset" class="text-sm text-red-600 font-medium hover:text-red-800 hover:underline transition-colors duration-200 focus:outline-none">
+                        Change Password?
+                    </button>
                     <button type="button" id="togglePassword" class="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-red-500 transition-colors focus:outline-none">
                         <svg id="eyeIcon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-5 h-5">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
@@ -121,28 +175,81 @@ $conn->close();
             </button>
         </form>
 
-        <p class="text-sm mt-8 text-center text-gray-600">
-            Don't have an account? 
-            <a href="create.php" class="text-red-600 font-semibold hover:text-red-800 hover:underline transition-colors duration-200">
-                Create Account
-            </a>
-        </p>
+        <!-- Inline Password Reset Form -->
+        <form id="resetForm" action="login.php" method="POST" class="space-y-4 mt-4 p-4 border border-gray-200 rounded-lg bg-gray-50 hidden">
+            <input type="hidden" name="action" value="reset_password">
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1" for="reset_email">Email Address</label>
+                <input type="email" id="reset_email" name="reset_email" placeholder="your@email.com" required 
+                       class="w-full px-4 py-3 rounded-lg border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none transition-all duration-200 shadow-sm">
+            </div>
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1" for="new_password">New Password</label>
+                <input type="password" id="new_password" name="new_password" placeholder="New password" required minlength="6"
+                       class="w-full px-4 py-3 rounded-lg border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none transition-all duration-200 shadow-sm">
+            </div>
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1" for="confirm_password">Confirm New Password</label>
+                <input type="password" id="confirm_password" name="confirm_password" placeholder="Confirm new password" required 
+                       class="w-full px-4 py-3 rounded-lg border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none transition-all duration-200 shadow-sm">
+            </div>
+            <button type="submit" 
+                    class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-4 rounded-lg focus:ring-4 focus:ring-red-500/50 transition-all duration-200 shadow-lg hover:shadow-xl cursor-pointer">
+                Update Password
+            </button>
+            <button type="button" id="cancelReset" class="w-full text-red-600 font-semibold hover:text-red-800 transition-colors">
+                Cancel
+            </button>
+        </form>
+
     </div>
 
-    <script>
+        <script>
+        // IDs
+        const loginForm = document.getElementById('loginForm');
+        const loginHeader = document.getElementById('loginHeader');
+        // Password toggle
         const togglePassword = document.getElementById('togglePassword');
         const passwordInput = document.getElementById('password');
         const eyeIcon = document.getElementById('eyeIcon');
         const eyeSlashIcon = document.getElementById('eyeSlashIcon');
 
         togglePassword.addEventListener('click', function () {
-            // Toggle the type attribute
             const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
             passwordInput.setAttribute('type', type);
-            
-            // Toggle the SVG icons
             eyeIcon.classList.toggle('hidden');
             eyeSlashIcon.classList.toggle('hidden');
+        });
+
+        // Reset form toggle
+        const toggleReset = document.getElementById('toggleReset');
+        const resetForm = document.getElementById('resetForm');
+        const cancelReset = document.getElementById('cancelReset');
+
+        toggleReset.addEventListener('click', function() {
+            resetForm.classList.toggle('hidden');
+            loginForm.classList.toggle('hidden');
+            header.classList.toggle('hidden');
+        });
+
+        cancelReset.addEventListener('click', function() {
+            resetForm.classList.add('hidden');
+            loginForm.classList.remove('hidden');
+            header.classList.remove('hidden');
+            document.getElementById('reset_email').value = '';
+            document.getElementById('new_password').value = '';
+            document.getElementById('confirm_password').value = '';
+        });
+
+        // Client-side confirm match
+        const newPass = document.getElementById('new_password');
+        const confirmPass = document.getElementById('confirm_password');
+        confirmPass.addEventListener('input', function() {
+            if (newPass.value && confirmPass.value && newPass.value !== confirmPass.value) {
+                confirmPass.setCustomValidity('Passwords do not match');
+            } else {
+                confirmPass.setCustomValidity('');
+            }
         });
     </script>
 </body>

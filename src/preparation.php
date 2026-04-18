@@ -1,17 +1,13 @@
 <?php
-session_start();
+<?php
 include 'db_connect.php';
-
-if (!isset($_SESSION['user_email'])) {
-    header("Location: login.php");
-    exit();
-}
+include 'header.php';
 
 // Create preparation_queue table if it doesn't exist
 $createTableQuery = "
 CREATE TABLE IF NOT EXISTS preparation_queue (
     id INT PRIMARY KEY AUTO_INCREMENT,
-    material_id INT NOT NULL,
+    material_id VARCHAR(50) NOT NULL,
     quantity INT NOT NULL,
     status ENUM('pending', 'in_progress', 'ready') DEFAULT 'pending',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -34,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Check if material exists and has enough stock
             $stmt = $conn->prepare("SELECT stock, name FROM materials WHERE id = ?");
-            $stmt->bind_param("i", $material_id);
+            $stmt->bind_param("s", $material_id);
             $stmt->execute();
             $result = $stmt->get_result();
             $material = $result->fetch_assoc();
@@ -42,7 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($material && $material['stock'] >= $quantity) {
                 // Insert into preparation_queue
                 $stmt = $conn->prepare("INSERT INTO preparation_queue (material_id, quantity, status, created_at) VALUES (?, ?, 'in_progress', NOW())");
-                $stmt->bind_param("ii", $material_id, $quantity);
+                $stmt->bind_param("si", $material_id, $quantity);
                 $stmt->execute();
                 $prep_id = $conn->insert_id;
                 $stmt->close();
@@ -202,7 +198,29 @@ if (!$materials) $materials = $conn->query("SELECT * FROM materials WHERE 1=0");
             </div>
             <button onclick="openLogoutModal()" class="w-full bg-red-500 hover:bg-red-600 text-white p-2 mt-3 rounded text-sm font-medium">Logout</button>
         </div>
+
     </aside>
+<!-- Scan Modal (Moved to correct location) -->
+<div id="scanModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
+    <div class="bg-white p-6 rounded-xl w-full max-w-md text-center shadow-lg">
+        <h2 class="text-2xl font-bold mb-4 text-gray-800">Scan Product Barcode</h2>
+        
+        <div id="scanChoices">
+            <p class="mb-6 text-gray-600">Align the barcode within the frame to identify the material.</p>
+            <div class="flex justify-center space-x-4">
+                <button onclick="scanWithCamera()" class="px-6 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition">Open Scanner</button>
+                <button onclick="closeScanModal()" class="px-6 py-2 rounded-lg bg-gray-300 hover:bg-gray-400 font-medium transition">Cancel</button>
+            </div>
+        </div>
+
+        <div id="cameraScanner" class="hidden">
+            <div id="reader" class="w-full"></div>
+            <div id="scanStatus" class="mt-3 p-2 bg-gray-50 rounded-lg text-xs font-mono uppercase tracking-widest text-gray-500 border border-gray-200">System Ready: Awaiting Input...</div>
+            <button onclick="stopCamera()" class="mt-4 px-4 py-2 rounded bg-red-500 hover:bg-red-600 text-white">Cancel</button>
+        </div>
+    </div>
+</div>
+
 
     <!-- Main Content -->
     <main class="flex-1 ml-64 p-6 bg-gray-100 overflow-y-auto">
@@ -498,16 +516,58 @@ function scanWithCamera() {
     document.getElementById('scanChoices').classList.add('hidden');
     document.getElementById('cameraScanner').classList.remove('hidden');
     
-    html5QrCode = new Html5Qrcode("reader");
-    const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+    if (html5QrCode) {
+        html5QrCode.clear();
+    }
+
+    html5QrCode = new Html5Qrcode("reader", { 
+        verbose: false,
+        formatsToSupport: [ 
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.QR_CODE
+        ] 
+    });
+
+    const config = { 
+        fps: 30,
+        qrbox: (viewfinderWidth, viewfinderHeight) => {
+            return { width: viewfinderWidth * 0.85, height: 140 };
+        },
+        aspectRatio: 1.777778,
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+    };
 
     html5QrCode.start({ facingMode: "environment" }, config, (decodedText) => {
+        const statusEl = document.getElementById('scanStatus');
+        statusEl.innerHTML = `<span class="text-blue-600 animate-pulse font-bold">● SCANNING: ${decodedText}...</span>`;
+
         const selects = document.querySelectorAll('select[name="materials[]"]');
-        if (selects.length > 0) {
-            const lastSelect = selects[selects.length - 1];
-            lastSelect.value = decodedText;
-        }
-        closeScanModal();
+        const lastSelect = selects[selects.length - 1];
+        
+        // Detection logic: Does this barcode match a stock item?
+        const matchedOption = Array.from(lastSelect.options).find(opt => opt.value == decodedText);
+        const foundName = matchedOption ? matchedOption.text.split(' (Stock:')[0] : "";
+
+        // Professional verification delay
+        setTimeout(() => {
+            if (foundName) {
+                statusEl.innerHTML = `<span class="text-green-600 font-bold">✓ DETECTED: ${decodedText} &mdash;&gt; ${foundName.toUpperCase()}</span>`;
+                
+                // Set the value of the dropdown to the scanned barcode
+                lastSelect.value = decodedText;
+                
+                // Automatically close modal after verification
+                setTimeout(() => closeScanModal(), 600);
+            } else {
+                statusEl.innerHTML = `<span class="text-red-600 font-bold">✗ UNRECOGNIZED SYSTEM CODE</span>`;
+                // Scanner remains active for retry
+            }
+        }, 800);
     }).catch(err => {
         console.error(err);
         alert("Could not access camera.");
@@ -516,8 +576,7 @@ function scanWithCamera() {
 }
 
 function scanWithBarcode() {
-    alert('Barcode scanning selected. Feature not implemented yet.');
-    closeScanModal();
+    scanWithCamera();
 }
 
 function stopCamera() {

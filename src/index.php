@@ -27,8 +27,23 @@ $result = $conn->query("SELECT SUM(total) AS total_sales FROM sales");
 $salesTotal = ($result) ? $result->fetch_assoc()['total_sales'] : 0;
 
 // Products in Stock
-$result = $conn->query("SELECT SUM(quantity_on_hand) AS total_stock FROM inventory");
-$productsStock = ($result) ? $result->fetch_assoc()['total_stock'] : 0;
+$result = $conn->query("SELECT SUM(stock) AS total_stock, COUNT(*) AS unique_items FROM materials");
+$stockData = ($result) ? $result->fetch_assoc() : ['total_stock' => 0, 'unique_items' => 0];
+$productsStock = $stockData['total_stock'];
+$uniqueItemsCount = $stockData['unique_items'];
+
+// Fetch initial materials for modal
+$materialsResult = $conn->query("SELECT * FROM materials ORDER BY name ASC");
+$initialMaterials = $materialsResult ? $materialsResult->fetch_all(MYSQLI_ASSOC) : [];
+
+// Calculate initial warning count for page load
+$initialWarningCount = 0;
+$today = time();
+foreach ($initialMaterials as $mat) {
+    if ($mat['stock'] <= 20 || strtotime($mat['expiration']) < $today) {
+        $initialWarningCount++;
+    }
+}
 
 // Active Users
 $result = $conn->query("SELECT COUNT(*) AS total_users FROM users WHERE user_type='customer'");
@@ -86,6 +101,10 @@ function closeLowStockModal() {
 function openMaterialsModal() {
     document.getElementById('materialsModal').classList.remove('hidden');
     document.getElementById('materialsModal').classList.add('flex');
+    // Save the current warning count as "seen"
+    sessionStorage.setItem('last_ack_warnings', document.getElementById('material-warning-badge').getAttribute('data-count') || 0);
+    // Dismiss the notification badge once the user "checks" the inventory
+    document.getElementById('material-warning-badge').classList.add('hidden');
 }
 function closeMaterialsModal() {
     document.getElementById('materialsModal').classList.add('hidden');
@@ -215,8 +234,9 @@ function closeMaterialsModal() {
                 </div>
                 <div class="flex items-center justify-between p-6 bg-gradient-to-r from-green-50 to-green-100 rounded-xl border border-green-200 relative">
                     <div>
-                        <p class="text-sm font-semibold text-gray-700 mb-1">Materials in Stock</p>
-                        <p class="text-4xl font-bold text-green-600"><?php echo number_format($productsStock); ?></p>
+                        <p class="text-sm font-semibold text-gray-700 mb-1">Total Material Units</p>
+                        <p class="text-4xl font-bold text-green-600" id="stat-products-stock"><?php echo number_format($productsStock); ?></p>
+                        <p class="text-xs text-green-700 mt-1 font-medium" id="stat-unique-items"><?php echo $uniqueItemsCount; ?> Unique Items Tracked</p>
                     </div>
                     <div class="flex items-center space-x-3">
                         <svg class="w-12 h-12 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -227,7 +247,7 @@ function closeMaterialsModal() {
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-5 5v-5zM4.868 12.683A17.925 17.925 0 0112 21c7.962 0 12-1.21 12-2.683m-12 2.683a17.925 17.925 0 01-7.132-8.317M12 21V9m0 0l-4 4m4-4l4 4"></path>
                             </svg>
-                            <span class="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-6 w-6 flex items-center justify-center font-bold">!</span>
+                            <span id="material-warning-badge" data-count="<?= $initialWarningCount ?>" class="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center font-bold <?= $initialWarningCount > 0 ? '' : 'hidden' ?>">!</span>
                         </button>
                     </div>
                 </div>
@@ -356,7 +376,7 @@ function closeMaterialsModal() {
 <div id="materialsModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
     <div class="bg-white p-6 rounded-xl w-full max-w-4xl mx-4 shadow-lg max-h-[90vh] overflow-y-auto">
         <div class="flex items-center justify-between mb-6">
-            <h2 class="text-2xl font-bold text-gray-800">Materials Inventory</h2>
+            <h2 class="text-2xl font-bold text-gray-800">Operational Stock Overview</h2>
             <button onclick="closeMaterialsModal()" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
         </div>
 
@@ -369,55 +389,31 @@ function closeMaterialsModal() {
             <table class="min-w-full bg-white border border-gray-200 rounded-lg">
                 <thead class="bg-gray-50">
                     <tr>
-                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Material</th>
-                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Stock</th>
-                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Reorder Level</th>
-                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Inventory Item</th>
+                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Current Availability</th>
+                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Category</th>
+                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Shelf Life</th>
+                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Stock Status</th>
                     </tr>
                 </thead>
                 <tbody class="bg-white divide-y divide-gray-200" id="materialsTableBody">
-                    <!-- Sample data - in real implementation this would be populated via JavaScript -->
+                    <?php foreach ($initialMaterials as $mat): ?>
                     <tr>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900"><?= htmlspecialchars($mat['name']) ?></td>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-700"><?= number_format($mat['stock']) ?> units</td>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500"><?= htmlspecialchars($mat['category']) ?></td>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500"><?= date('M d, Y', strtotime($mat['expiration'])) ?></td>
                         <td class="px-4 py-4 whitespace-nowrap">
-                            <div class="text-sm font-medium text-gray-900">Sample Material 1</div>
-                        </td>
-                        <td class="px-4 py-4 whitespace-nowrap">
-                            <div class="text-sm text-gray-900">150</div>
-                        </td>
-                        <td class="px-4 py-4 whitespace-nowrap">
-                            <div class="text-sm text-gray-900">50</div>
-                        </td>
-                        <td class="px-4 py-4 whitespace-nowrap">
-                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">
-                                In Stock
+                            <?php 
+                                $isExpired = strtotime($mat['expiration']) < time();
+                                $isLow = $mat['stock'] <= 20; // Example threshold
+                            ?>
+                            <span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full <?= $isExpired ? 'bg-red-100 text-red-800' : ($isLow ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800') ?>">
+                                <?= $isExpired ? 'Expired' : ($isLow ? 'Low Stock' : 'Optimized') ?>
                             </span>
                         </td>
-                        <td class="px-4 py-4 whitespace-nowrap text-sm font-medium">
-                            <button class="text-indigo-600 hover:text-indigo-900 mr-3">Edit</button>
-                            <button class="text-red-600 hover:text-red-900">Delete</button>
-                        </td>
                     </tr>
-                    <tr>
-                        <td class="px-4 py-4 whitespace-nowrap">
-                            <div class="text-sm font-medium text-gray-900">Sample Material 2</div>
-                        </td>
-                        <td class="px-4 py-4 whitespace-nowrap">
-                            <div class="text-sm text-gray-900">25</div>
-                        </td>
-                        <td class="px-4 py-4 whitespace-nowrap">
-                            <div class="text-sm text-gray-900">30</div>
-                        </td>
-                        <td class="px-4 py-4 whitespace-nowrap">
-                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-red-100 text-red-800">
-                                Low Stock
-                            </span>
-                        </td>
-                        <td class="px-4 py-4 whitespace-nowrap text-sm font-medium">
-                            <button class="text-indigo-600 hover:text-indigo-900 mr-3">Edit</button>
-                            <button class="text-red-600 hover:text-red-900">Delete</button>
-                        </td>
-                    </tr>
+                    <?php endforeach; ?>
                 </tbody>
             </table>
         </div>
@@ -590,12 +586,45 @@ function closeMaterialsModal() {
     fetch('dashboard_data.php')
     .then(res => res.json())
     .then(data => {
-        const cards = document.querySelectorAll("#dashboard-panel .grid > div");
-        cards[0].querySelector('p').innerText = `₱${Number(data.salesTotal).toLocaleString()}`;
-        cards[1].querySelector('p').innerText = `${data.productsStock} Items`;
-        cards[2].querySelector('p').innerText = `${data.activeUsers} Users`;
+        // Update Summary Stats
+        document.querySelector('.text-blue-600').innerText = `₱${Number(data.salesTotal).toLocaleString(undefined, {minimumFractionDigits: 2})}`;
+        document.getElementById('stat-products-stock').innerText = Number(data.productsStock).toLocaleString();
+        document.getElementById('stat-unique-items').innerText = `${data.uniqueItems} Unique Items Tracked`;
+        document.querySelector('.text-purple-600').innerText = Number(data.activeUsers).toLocaleString();
 
-        // Note: Chart updates are handled by the period selector, not here
+        // Handle Warning Badge Visibility
+        const badge = document.getElementById('material-warning-badge');
+        const lastAck = parseInt(sessionStorage.getItem('last_ack_warnings') || 0);
+        
+        badge.setAttribute('data-count', data.warningCount);
+
+        // Only show badge if warnings exist AND it's a higher number than last checked
+        if (data.warningCount > 0 && data.warningCount > lastAck && document.getElementById('materialsModal').classList.contains('hidden')) {
+            badge.classList.remove('hidden');
+        } else if (data.warningCount <= lastAck || data.warningCount === 0) {
+            badge.classList.add('hidden');
+        }
+
+        // Live Update Modal Table
+        const tableBody = document.getElementById('materialsTableBody');
+        const now = new Date().getTime();
+        tableBody.innerHTML = data.materials.map(mat => {
+            const expiryDate = new Date(mat.expiration).getTime();
+            const isExpired = expiryDate < now;
+            const isLow = mat.stock <= 20;
+            const statusClass = isExpired ? 'bg-red-100 text-red-800' : (isLow ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800');
+            const statusText = isExpired ? 'Expired' : (isLow ? 'Low Stock' : 'Optimized');
+            
+            return `
+                <tr>
+                    <td class="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${mat.name}</td>
+                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-700">${Number(mat.stock).toLocaleString()} units</td>
+                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">${mat.category}</td>
+                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">${new Date(mat.expiration).toLocaleDateString('en-US', {month: 'short', day: '2-digit', year: 'numeric'})}</td>
+                    <td class="px-4 py-4 whitespace-nowrap"><span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${statusClass}">${statusText}</span></td>
+                </tr>
+            `;
+        }).join('');
     });
 }
 

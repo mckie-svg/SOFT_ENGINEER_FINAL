@@ -1,47 +1,13 @@
 <?php
-session_start();
+<?php
+include 'header.php';
 
-if (!isset($_SESSION['user_email'])) {
-    header("Location: login.php");
-    exit;
-}
-
-$servername = "localhost";
-$username = "root";
-$password = "";
-$dbname = "black_paprika";
-
-$conn = new mysqli($servername, $username, $password, $dbname);
-if ($conn->connect_error) die("Connection failed: " . $conn->connect_error);
-
-// Fetch user data safely
-$user_email = $_SESSION['user_email'];
-$stmt = $conn->prepare("SELECT * FROM users WHERE email=?");
-$stmt->bind_param("s", $user_email);
-$stmt->execute();
-$user = $stmt->get_result()->fetch_assoc();
-$stmt->close();
-
-// Fetch sales data for reports
-$salesResult = $conn->query("SELECT * FROM sales ORDER BY id DESC LIMIT 10");
-$sales = $salesResult ? $salesResult : [];
-
-$totalSalesResult = $conn->query("SELECT SUM(total) AS total FROM sales");
-$totalSales = $totalSalesResult ? ($totalSalesResult->fetch_assoc()['total'] ?? 0) : 0;
-
-$monthlySalesResult = $conn->query("SELECT MONTH(sale_time) AS month, SUM(total) AS total FROM sales WHERE YEAR(sale_time) = YEAR(CURDATE()) GROUP BY MONTH(sale_time)");
-$monthlySales = $monthlySalesResult ? $monthlySalesResult->fetch_all(MYSQLI_ASSOC) : [];
-
-// Fetch daily sales for current month
-$dailySalesResult = $conn->query("SELECT DATE(sale_time) AS date, SUM(total) AS total FROM sales WHERE MONTH(sale_time) = MONTH(CURDATE()) AND YEAR(sale_time) = YEAR(CURDATE()) GROUP BY DATE(sale_time)");
-$dailySales = $dailySalesResult ? $dailySalesResult->fetch_all(MYSQLI_ASSOC) : [];
-
-// Fetch weekly sales for current year
-$weeklySalesResult = $conn->query("SELECT WEEK(sale_time) AS week, SUM(total) AS total FROM sales WHERE YEAR(sale_time) = YEAR(CURDATE()) GROUP BY WEEK(sale_time)");
-$weeklySales = $weeklySalesResult ? $weeklySalesResult->fetch_all(MYSQLI_ASSOC) : [];
-
-$conn->close();
+// Report data
+$salesResult = null;
+$totalSales = 0;
+$monthlySales = [];
 ?>
+
 
 <!DOCTYPE html>
 <html lang="en">
@@ -67,86 +33,10 @@ function closeLogoutModal() {
 </script>
 
 <div class="flex h-screen">
-    <!-- Sidebar -->
-    <aside class="fixed left-0 top-0 w-64 h-screen bg-gray-900 text-white flex flex-col z-10">
-        <!-- Logo -->
-        <div class="p-4 border-b border-gray-800 flex items-center justify-between">
-            <img src="http://localhost/SOFT_ENGINEER_FINAL/src/uploads/6953ada04e803.jpg" alt="Logo" class="h-8 w-auto">
-            <span class="text-xl font-bold">Admin</span>
-        </div>
 
-        <!-- Search -->
-        <div class="p-4">
-            <div class="relative">
-                <input type="text" placeholder="Search..." class="w-full bg-gray-800 text-white rounded-md pl-10 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <svg class="h-5 w-5 text-gray-500" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 20 20">
-                        <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd" />
-                    </svg>
-                </div>
-            </div>
-        </div>
-
-        <!-- Navigation -->
-        <nav class="mt-5 px-2 flex-1 overflow-y-auto">
-            <div class="space-y-4">
-                <!-- Dashboard -->
-                <a href="index.php" class="flex items-center px-4 py-2.5 text-sm font-medium rounded-lg text-gray-300 hover:bg-gray-700 hover:text-white group">
-                    <svg class="h-5 w-5 mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-                    </svg>
-                    Dashboard
-                </a>
-
-                <!-- Reports -->
-                <a href="reports.php" class="flex items-center px-4 py-2.5 text-sm font-medium rounded-lg bg-gray-800 text-white group hover:bg-gray-700">
-                    <svg class="h-5 w-5 mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    Reports
-                </a>
-
-                <!-- Inventory -->
-                <a href="inventory.php" class="flex items-center px-4 py-2.5 text-sm font-medium rounded-lg text-gray-300 hover:bg-gray-700 hover:text-white group">
-                    <svg class="h-5 w-5 mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2M4 13h2m8-5v2m-4-2v2" />
-                    </svg>
-                    Inventory
-                </a>
-
-                <!-- Preparation Queue -->
-                <a href="preparation.php" class="flex items-center px-4 py-2.5 text-sm font-medium rounded-lg text-gray-300 hover:bg-gray-700 hover:text-white group">
-                    <svg class="h-5 w-5 mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 100 4m0-4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 100 4m0-4v2m0-6V4" />
-                    </svg>
-                    Preparation Queue
-                </a>
-
-                <!-- User Settings / Profile -->
-                <a href="profile_settings.php" class="flex items-center px-4 py-2.5 text-sm font-medium rounded-lg text-gray-300 hover:bg-gray-700 hover:text-white group">
-                    <svg class="h-5 w-5 mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                    </svg>
-                    User Settings / Profile
-                </a>
-            </div>
-        </nav>
-
-        <!-- Profile + Logout -->
-        <div class="mt-auto p-4 border-t border-gray-800">
-            <div class="flex items-center">
-                <img class="h-8 w-8 rounded-full" src="<?php echo htmlspecialchars($user['profile_picture'] ?? 'https://www.shutterstock.com/image-vector/user-profile-icon-vector-avatar-600nw-2220431045.jpg'); ?>" alt="Profile Picture">
-                <div class="ml-3">
-                    <p class="text-sm font-medium text-white"><?php echo htmlspecialchars($user['full_name']); ?></p>
-                    <p class="text-xs text-gray-400"><?php echo htmlspecialchars(ucfirst($user['user_type'])); ?></p>
-                </div>
-            </div>
-            <button onclick="openLogoutModal()" class="w-full bg-red-500 hover:bg-red-600 text-white p-2 mt-3 rounded text-sm font-medium">Logout</button>
-        </div>
-    </aside>
 
     <!-- Main Content -->
-    <main class="flex-1 ml-64 p-6 bg-gray-100 overflow-y-auto">
+    <main class="flex-1 ml-0 md:ml-64 p-6 bg-gray-100 overflow-y-auto">
         <div class="max-w-4xl mx-auto">
             <!-- Header -->
             <div class="mb-8">
